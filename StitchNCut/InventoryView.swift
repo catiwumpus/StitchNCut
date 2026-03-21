@@ -7,6 +7,8 @@ import SwiftUI
 
 struct InventoryView: View {
     @ObservedObject var store: FlossStore
+    @State private var showingBrowse = false
+    @State private var expandedFlossID: DMCFloss.ID? = nil
 
     var body: some View {
         NavigationStack {
@@ -16,9 +18,17 @@ struct InventoryView: View {
                 } else {
                     List {
                         ForEach(store.inventoryFloss) { floss in
-                            NavigationLink(destination: FlossDetailView(floss: floss, store: store)) {
-                                InventoryRow(floss: floss, store: store)
-                            }
+                            FlossRow(
+                                floss: floss,
+                                store: store,
+                                isExpanded: expandedFlossID == floss.id,
+                                onTap: {
+                                    withAnimation(.easeInOut(duration: 0.2)) {
+                                        expandedFlossID = expandedFlossID == floss.id ? nil : floss.id
+                                    }
+                                }
+                            )
+                            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                         }
                         .onDelete { indexSet in
                             for index in indexSet {
@@ -31,9 +41,21 @@ struct InventoryView: View {
             }
             .navigationTitle("My Collection")
             .toolbar {
-                if !store.inventoryFloss.isEmpty {
-                    EditButton()
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showingBrowse = true
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                    }
                 }
+                if !store.inventoryFloss.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        EditButton()
+                    }
+                }
+            }
+            .sheet(isPresented: $showingBrowse) {
+                FlossListView(store: store, showDismissButton: true)
             }
         }
     }
@@ -44,34 +66,5 @@ struct InventoryView: View {
             systemImage: "tray",
             description: Text("Browse floss and tap the + to add skeins to your collection.")
         )
-    }
-}
-
-struct InventoryRow: View {
-    let floss: DMCFloss
-    @ObservedObject var store: FlossStore
-
-    var quantity: Int { store.quantity(for: floss.code) }
-
-    var body: some View {
-        HStack(spacing: 12) {
-            RoundedRectangle(cornerRadius: 6)
-                .fill(floss.color)
-                .frame(width: 44, height: 44)
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(.systemGray4), lineWidth: 0.5))
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("DMC \(floss.code)")
-                    .font(.subheadline.bold())
-                Text(floss.name)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer()
-
-            QuantityStepper(code: floss.code, store: store)
-        }
-        .padding(.vertical, 4)
     }
 }

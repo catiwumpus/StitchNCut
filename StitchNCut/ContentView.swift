@@ -10,11 +10,6 @@ struct ContentView: View {
 
     var body: some View {
         TabView {
-            FlossListView(store: store)
-                .tabItem {
-                    Label("Browse", systemImage: "list.bullet")
-                }
-
             InventoryView(store: store)
                 .tabItem {
                     Label("My Floss", systemImage: "tray.full.fill")

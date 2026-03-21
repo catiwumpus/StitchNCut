@@ -67,28 +67,15 @@ struct FlossDetailView: View {
                     Divider()
 
                     // Shopping list section
-                    HStack {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Shopping List")
-                                .font(.headline)
-                            Text(store.isOnShoppingList(floss.code)
-                                 ? "On your shopping list"
-                                 : "Not on shopping list")
-                                .font(.caption)
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Shopping List")
+                            .font(.headline)
+                        HStack {
+                            Text("Skeins needed")
                                 .foregroundStyle(.secondary)
+                            Spacer()
+                            ShoppingQuantityStepper(code: floss.code, store: store)
                         }
-                        Spacer()
-                        Button {
-                            store.toggleShoppingList(floss.code)
-                        } label: {
-                            Image(systemName: store.isOnShoppingList(floss.code)
-                                  ? "cart.fill.badge.minus"
-                                  : "cart.badge.plus")
-                                .font(.title2)
-                                .foregroundStyle(store.isOnShoppingList(floss.code)
-                                                 ? .red : .accentColor)
-                        }
-                        .buttonStyle(.plain)
                     }
                 }
                 .padding(.horizontal, 20)
@@ -96,6 +83,38 @@ struct FlossDetailView: View {
         }
         .ignoresSafeArea(edges: .top)
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct ShoppingQuantityStepper: View {
+    let code: String
+    @ObservedObject var store: FlossStore
+
+    var qty: Int { store.shoppingQuantity(for: code) }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button {
+                store.setShoppingQuantity(code, qty: qty - 1)
+            } label: {
+                Image(systemName: "minus")
+                    .frame(width: 36, height: 36)
+            }
+            .disabled(qty <= 0)
+
+            Text("\(qty)")
+                .font(.title3.monospacedDigit())
+                .frame(minWidth: 40)
+                .multilineTextAlignment(.center)
+
+            Button {
+                store.setShoppingQuantity(code, qty: qty + 1)
+            } label: {
+                Image(systemName: "plus")
+                    .frame(width: 36, height: 36)
+            }
+        }
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
     }
 }
 

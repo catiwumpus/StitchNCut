@@ -7,115 +7,321 @@ import SwiftUI
 
 struct ShoppingListView: View {
     @ObservedObject var store: FlossStore
-    @State private var showingPurchaseConfirmation = false
-    @State private var showingShareSheet = false
-    @State private var shareText = ""
+    @State private var purchaseSheetFloss: DMCFloss? = nil
+
+    var isEmpty: Bool { store.shoppingFloss.isEmpty && store.purchasedFloss.isEmpty }
 
     var body: some View {
         NavigationStack {
             Group {
-                if store.shoppingFloss.isEmpty {
+                if isEmpty {
                     emptyState
                 } else {
                     List {
-                        ForEach(store.shoppingFloss) { floss in
-                            NavigationLink(destination: FlossDetailView(floss: floss, store: store)) {
-                                ShoppingRow(floss: floss, store: store)
-                            }
+                        if !store.shoppingFloss.isEmpty {
+                            needToBuySection
                         }
-                        .onDelete { indexSet in
-                            for index in indexSet {
-                                store.toggleShoppingList(store.shoppingFloss[index].code)
-                            }
+                        if !store.purchasedFloss.isEmpty {
+                            purchasedSection
                         }
                     }
-                    .listStyle(.plain)
+                    .listStyle(.insetGrouped)
                 }
             }
             .navigationTitle("Shopping List")
-            .toolbar {
-                if !store.shoppingFloss.isEmpty {
-                    ToolbarItemGroup(placement: .topBarTrailing) {
-                        Button {
-                            shareText = store.shareShoppingList()
-                            showingShareSheet = true
-                        } label: {
-                            Image(systemName: "square.and.arrow.up")
-                        }
-
-                        Button("Mark All Purchased") {
-                            showingPurchaseConfirmation = true
-                        }
-                        .tint(.green)
-                    }
-                }
-            }
-            .confirmationDialog(
-                "Mark all items as purchased?",
-                isPresented: $showingPurchaseConfirmation,
-                titleVisibility: .visible
-            ) {
-                Button("Mark as Purchased") {
-                    store.markAllPurchased()
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("This will add one skein of each item to your collection and clear the list.")
-            }
-            .sheet(isPresented: $showingShareSheet) {
-                ShareSheet(text: shareText)
+            .sheet(item: $purchaseSheetFloss) { floss in
+                MarkPurchasedSheet(floss: floss, store: store)
+                    .presentationDetents([.height(260)])
+                    .presentationDragIndicator(.visible)
             }
         }
     }
+
+    // MARK: - Sections
+
+    private var needToBuySection: some View {
+        Section {
+            ForEach(store.shoppingFloss) { floss in
+                ShoppingRow(floss: floss, store: store, onMarkPurchased: {
+                    purchaseSheetFloss = floss
+                })
+                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                    Button(role: .destructive) {
+                        store.setShoppingQuantity(floss.code, qty: 0)
+                    } label: {
+                        Label("Remove", systemImage: "trash")
+                    }
+                }
+            }
+        } header: {
+            HStack {
+                Text("Need to Buy")
+                Spacer()
+                Button("Mark All Purchased") {
+                    store.markAllPurchased()
+                }
+                .font(.caption)
+                .tint(.green)
+                .textCase(nil)
+            }
+        }
+    }
+
+    private var purchasedSection: some View {
+        Section {
+            ForEach(store.purchasedFloss) { floss in
+                PurchasedRow(floss: floss, store: store)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        Button {
+                            store.moveToCollection(floss.code)
+                        } label: {
+                            Label("Add to Collection", systemImage: "plus.circle.fill")
+                        }
+                        .tint(.green)
+
+                        Button(role: .destructive) {
+                            store.removeFromPurchased(floss.code)
+                        } label: {
+                            Label("Remove", systemImage: "trash")
+                        }
+                    }
+            }
+        } header: {
+            HStack {
+                Text("Purchased")
+                Spacer()
+                Button("Move All to Collection") {
+                    store.moveAllToCollection()
+                }
+                .font(.caption)
+                .tint(.accentColor)
+                .textCase(nil)
+            }
+        }
+    }
+
+    // MARK: - Empty State
 
     private var emptyState: some View {
         ContentUnavailableView(
             "Shopping List Empty",
             systemImage: "cart",
-            description: Text("Browse floss and tap the cart icon to add colors you need.")
+            description: Text("Browse floss and use the Shopping List stepper to add colors you need.")
         )
     }
 }
 
+// MARK: - Shopping Row (Need to Buy)
+
 struct ShoppingRow: View {
     let floss: DMCFloss
     @ObservedObject var store: FlossStore
+    let onMarkPurchased: () -> Void
+
+    var qty: Int { store.shoppingQuantity(for: floss.code) }
 
     var body: some View {
-        HStack(spacing: 12) {
-            Circle()
-                .fill(floss.color)
-                .frame(width: 40, height: 40)
-                .overlay(Circle().stroke(Color(.systemGray4), lineWidth: 0.5))
+        NavigationLink(destination: FlossDetailView(floss: floss, store: store)) {
+            HStack(spacing: 12) {
+                Circle()
+                    .fill(floss.color)
+                    .frame(width: 40, height: 40)
+                    .overlay(Circle().stroke(Color(.systemGray4), lineWidth: 0.5))
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text("DMC \(floss.code)")
-                    .font(.subheadline.bold())
-                Text(floss.name)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("DMC \(floss.code)")
+                        .font(.subheadline.bold())
+                    Text(floss.name)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                // Inline quantity stepper
+                HStack(spacing: 2) {
+                    Button {
+                        store.setShoppingQuantity(floss.code, qty: qty - 1)
+                    } label: {
+                        Image(systemName: "minus.circle")
+                            .font(.title3)
+                            .foregroundStyle(qty > 1 ? .primary : .tertiary)
+                    }
+                    .disabled(qty <= 1)
+                    .buttonStyle(.plain)
+
+                    Text("\(qty)")
+                        .font(.subheadline.monospacedDigit())
+                        .frame(minWidth: 26)
+                        .multilineTextAlignment(.center)
+
+                    Button {
+                        store.setShoppingQuantity(floss.code, qty: qty + 1)
+                    } label: {
+                        Image(systemName: "plus.circle")
+                            .font(.title3)
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                // Mark purchased button
+                Button(action: onMarkPurchased) {
+                    Image(systemName: "checkmark.circle")
+                        .font(.title3)
+                        .foregroundStyle(.green)
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, 4)
             }
-
-            Spacer()
-
-            Button {
-                store.toggleShoppingList(floss.code)
-            } label: {
-                Image(systemName: "cart.fill.badge.minus")
-                    .foregroundStyle(.red)
-            }
-            .buttonStyle(.plain)
+            .padding(.vertical, 4)
         }
-        .padding(.vertical, 4)
     }
 }
 
-struct ShareSheet: UIViewControllerRepresentable {
-    let text: String
+// MARK: - Mark Purchased Sheet
 
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: [text], applicationActivities: nil)
+struct MarkPurchasedSheet: View {
+    let floss: DMCFloss
+    @ObservedObject var store: FlossStore
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var qtyToMark: Int = 0
+
+    var needed: Int { store.shoppingQuantity(for: floss.code) }
+
+    var body: some View {
+        VStack(spacing: 24) {
+            // Floss header
+            HStack(spacing: 12) {
+                Circle()
+                    .fill(floss.color)
+                    .frame(width: 44, height: 44)
+                    .overlay(Circle().stroke(Color(.systemGray4), lineWidth: 0.5))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("DMC \(floss.code)")
+                        .font(.headline)
+                    Text(floss.name)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 24)
+
+            Divider()
+
+            // Quantity picker
+            VStack(spacing: 8) {
+                Text("Skeins to mark as purchased")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+
+                HStack(spacing: 0) {
+                    Button {
+                        if qtyToMark > 1 { qtyToMark -= 1 }
+                    } label: {
+                        Image(systemName: "minus")
+                            .frame(width: 44, height: 44)
+                    }
+                    .disabled(qtyToMark <= 1)
+
+                    Text("\(qtyToMark)")
+                        .font(.title2.monospacedDigit())
+                        .frame(minWidth: 56)
+                        .multilineTextAlignment(.center)
+
+                    Button {
+                        if qtyToMark < needed { qtyToMark += 1 }
+                    } label: {
+                        Image(systemName: "plus")
+                            .frame(width: 44, height: 44)
+                    }
+                    .disabled(qtyToMark >= needed)
+                }
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+
+                if qtyToMark < needed {
+                    Text("\(needed - qtyToMark) skein\(needed - qtyToMark == 1 ? "" : "s") will remain in Need to Buy")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("All \(needed) skein\(needed == 1 ? "" : "s") will be marked purchased")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 24)
+
+            // Confirm button
+            Button {
+                store.markPartialPurchased(floss.code, qty: qtyToMark)
+                dismiss()
+            } label: {
+                Text("Mark \(qtyToMark) as Purchased")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .background(.green, in: RoundedRectangle(cornerRadius: 12))
+                    .foregroundStyle(.white)
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 8)
+        }
+        .onAppear { qtyToMark = needed }
     }
+}
 
-    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+// MARK: - Purchased Row
+
+struct PurchasedRow: View {
+    let floss: DMCFloss
+    @ObservedObject var store: FlossStore
+
+    var qty: Int { store.purchasedQuantity(for: floss.code) }
+
+    var body: some View {
+        NavigationLink(destination: FlossDetailView(floss: floss, store: store)) {
+            HStack(spacing: 12) {
+                Circle()
+                    .fill(floss.color)
+                    .frame(width: 40, height: 40)
+                    .overlay(Circle().stroke(Color(.systemGray4), lineWidth: 0.5))
+                    .overlay(alignment: .bottomTrailing) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.green)
+                            .background(Color(.systemBackground), in: Circle())
+                    }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("DMC \(floss.code)")
+                        .font(.subheadline.bold())
+                    Text(floss.name)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                Text("\(qty) skein\(qty == 1 ? "" : "s")")
+                    .font(.caption.bold())
+                    .foregroundStyle(.green)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.green.opacity(0.15), in: Capsule())
+
+                Button {
+                    store.moveToCollection(floss.code)
+                } label: {
+                    Image(systemName: "tray.and.arrow.down.fill")
+                        .font(.title3)
+                        .foregroundStyle(Color.accentColor)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.vertical, 4)
+        }
+    }
 }
