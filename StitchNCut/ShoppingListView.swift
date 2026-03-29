@@ -8,6 +8,7 @@ import SwiftUI
 struct ShoppingListView: View {
     @ObservedObject var store: FlossStore
     @State private var purchaseSheetFloss: DMCFloss? = nil
+    @State private var collectionSheetFloss: DMCFloss? = nil
 
     var isEmpty: Bool { store.shoppingFloss.isEmpty && store.purchasedFloss.isEmpty }
 
@@ -32,6 +33,11 @@ struct ShoppingListView: View {
             .sheet(item: $purchaseSheetFloss) { floss in
                 MarkPurchasedSheet(floss: floss, store: store)
                     .presentationDetents([.height(260)])
+                    .presentationDragIndicator(.visible)
+            }
+            .sheet(item: $collectionSheetFloss) { floss in
+                AddToCollectionSheet(floss: floss, store: store)
+                    .presentationDetents([.height(240)])
                     .presentationDragIndicator(.visible)
             }
         }
@@ -70,21 +76,23 @@ struct ShoppingListView: View {
     private var purchasedSection: some View {
         Section {
             ForEach(store.purchasedFloss) { floss in
-                PurchasedRow(floss: floss, store: store)
-                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                        Button {
-                            store.moveToCollection(floss.code)
-                        } label: {
-                            Label("Add to Collection", systemImage: "plus.circle.fill")
-                        }
-                        .tint(.green)
-
-                        Button(role: .destructive) {
-                            store.removeFromPurchased(floss.code)
-                        } label: {
-                            Label("Remove", systemImage: "trash")
-                        }
+                PurchasedRow(floss: floss, store: store, onMoveToCollection: {
+                    collectionSheetFloss = floss
+                })
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    Button {
+                        collectionSheetFloss = floss
+                    } label: {
+                        Label("Add to Collection", systemImage: "plus.circle.fill")
                     }
+                    .tint(.green)
+
+                    Button(role: .destructive) {
+                        store.removeFromPurchased(floss.code)
+                    } label: {
+                        Label("Remove", systemImage: "trash")
+                    }
+                }
             }
         } header: {
             HStack {
@@ -273,11 +281,88 @@ struct MarkPurchasedSheet: View {
     }
 }
 
+// MARK: - Add to Collection Sheet
+
+struct AddToCollectionSheet: View {
+    let floss: DMCFloss
+    @ObservedObject var store: FlossStore
+    @Environment(\.dismiss) private var dismiss
+
+    var qty: Int { store.purchasedQuantity(for: floss.code) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Floss header
+            HStack(spacing: 12) {
+                Circle()
+                    .fill(floss.color)
+                    .frame(width: 44, height: 44)
+                    .overlay(Circle().stroke(Color(.systemGray4), lineWidth: 0.5))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("DMC \(floss.code)")
+                        .font(.headline)
+                    Text(floss.name)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text("\(qty) skein\(qty == 1 ? "" : "s")")
+                    .font(.caption.bold())
+                    .foregroundStyle(.green)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.green.opacity(0.15), in: Capsule())
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 24)
+            .padding(.bottom, 16)
+
+            Divider()
+
+            VStack(spacing: 10) {
+                Text("Add to your collection?")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 16)
+
+                // Add to collection — increments inventory count
+                Button {
+                    store.moveToCollection(floss.code)
+                    dismiss()
+                } label: {
+                    Label("Yes, Add to Collection", systemImage: "plus.circle.fill")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 12))
+                        .foregroundStyle(.white)
+                }
+
+                // Replace only — removes from purchased without changing inventory count
+                Button {
+                    store.removeFromPurchased(floss.code)
+                    dismiss()
+                } label: {
+                    Text("No, Just Remove")
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+                        .foregroundStyle(.primary)
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 16)
+        }
+    }
+}
+
 // MARK: - Purchased Row
 
 struct PurchasedRow: View {
     let floss: DMCFloss
     @ObservedObject var store: FlossStore
+    let onMoveToCollection: () -> Void
 
     var qty: Int { store.purchasedQuantity(for: floss.code) }
 
@@ -312,9 +397,7 @@ struct PurchasedRow: View {
                     .padding(.vertical, 4)
                     .background(Color.green.opacity(0.15), in: Capsule())
 
-                Button {
-                    store.moveToCollection(floss.code)
-                } label: {
+                Button(action: onMoveToCollection) {
                     Image(systemName: "tray.and.arrow.down.fill")
                         .font(.title3)
                         .foregroundStyle(Color.accentColor)
