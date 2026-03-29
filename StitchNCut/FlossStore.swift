@@ -12,8 +12,14 @@ class FlossStore: ObservableObject {
         didSet { save("inventory", value: inventory) }
     }
 
-    @Published var shoppingList: Set<String> = [] {
-        didSet { save("shoppingList", value: Array(shoppingList)) }
+    /// Codes mapped to quantity needed to purchase.
+    @Published var shoppingList: [String: Int] = [:] {
+        didSet { save("shoppingList", value: shoppingList) }
+    }
+
+    /// Codes mapped to quantity purchased but not yet moved to collection.
+    @Published var purchasedList: [String: Int] = [:] {
+        didSet { save("purchasedList", value: purchasedList) }
     }
 
     @Published var projects: [Project] = [] {
@@ -28,7 +34,12 @@ class FlossStore: ObservableObject {
     }
 
     var shoppingFloss: [DMCFloss] {
-        allFloss.filter { shoppingList.contains($0.code) }
+        allFloss.filter { shoppingList[$0.code] != nil }
+                .sorted { sortKey($0) < sortKey($1) }
+    }
+
+    var purchasedFloss: [DMCFloss] {
+        allFloss.filter { purchasedList[$0.code] != nil }
                 .sorted { sortKey($0) < sortKey($1) }
     }
 
@@ -37,9 +48,17 @@ class FlossStore: ObservableObject {
            let decoded = try? JSONDecoder().decode([String: Int].self, from: data) {
             inventory = decoded
         }
-        if let data = UserDefaults.standard.data(forKey: "shoppingList"),
-           let decoded = try? JSONDecoder().decode([String].self, from: data) {
-            shoppingList = Set(decoded)
+        // Migrate from old Set<String> format if needed
+        if let data = UserDefaults.standard.data(forKey: "shoppingList") {
+            if let decoded = try? JSONDecoder().decode([String: Int].self, from: data) {
+                shoppingList = decoded
+            } else if let decoded = try? JSONDecoder().decode([String].self, from: data) {
+                shoppingList = Dictionary(uniqueKeysWithValues: decoded.map { ($0, 1) })
+            }
+        }
+        if let data = UserDefaults.standard.data(forKey: "purchasedList"),
+           let decoded = try? JSONDecoder().decode([String: Int].self, from: data) {
+            purchasedList = decoded
         }
         if let data = UserDefaults.standard.data(forKey: "projects"),
            let decoded = try? JSONDecoder().decode([Project].self, from: data) {
@@ -84,6 +103,8 @@ class FlossStore: ObservableObject {
         projects[i].name = newName
     }
 
+    // MARK: - Inventory
+
     func quantity(for code: String) -> Int {
         inventory[code, default: 0]
     }
@@ -102,30 +123,88 @@ class FlossStore: ObservableObject {
         inventory.removeValue(forKey: code)
     }
 
+    // MARK: - Shopping List
+
     func toggleShoppingList(_ code: String) {
-        if shoppingList.contains(code) {
-            shoppingList.remove(code)
+        if shoppingList[code] != nil {
+            shoppingList.removeValue(forKey: code)
         } else {
-            shoppingList.insert(code)
+            shoppingList[code] = 1
         }
     }
 
     func isOnShoppingList(_ code: String) -> Bool {
-        shoppingList.contains(code)
+        shoppingList[code] != nil
     }
 
-    /// Marks all shopping list items as purchased: adds 1 to inventory and clears the list.
+    func shoppingQuantity(for code: String) -> Int {
+        shoppingList[code, default: 0]
+    }
+
+    /// Sets the quantity needed for a shopping list item. Removes it if qty <= 0.
+    func setShoppingQuantity(_ code: String, qty: Int) {
+        if qty <= 0 {
+            shoppingList.removeValue(forKey: code)
+        } else {
+            shoppingList[code] = qty
+        }
+    }
+
+    /// Moves a partial quantity to the purchased section, leaving the remainder in the shopping list.
+    func markPartialPurchased(_ code: String, qty: Int) {
+        let needed = shoppingList[code, default: 0]
+        let toMark = min(max(qty, 0), needed)
+        guard toMark > 0 else { return }
+        purchasedList[code, default: 0] += toMark
+        let remaining = needed - toMark
+        if remaining <= 0 {
+            shoppingList.removeValue(forKey: code)
+        } else {
+            shoppingList[code] = remaining
+        }
+    }
+
+    /// Moves the full needed quantity for one item to the purchased section.
+    func markItemPurchased(_ code: String) {
+        guard let qty = shoppingList[code] else { return }
+        purchasedList[code, default: 0] += qty
+        shoppingList.removeValue(forKey: code)
+    }
+
+    /// Moves all shopping list items to the purchased section.
     func markAllPurchased() {
-        for code in shoppingList {
-            inventory[code, default: 0] += 1
+        for (code, qty) in shoppingList {
+            purchasedList[code, default: 0] += qty
         }
         shoppingList.removeAll()
     }
 
-    func shareShoppingList() -> String {
-        let items = shoppingFloss.map { "DMC \($0.code) – \($0.name)" }
-        return "Shopping List:\n" + items.joined(separator: "\n")
+    // MARK: - Purchased List
+
+    func purchasedQuantity(for code: String) -> Int {
+        purchasedList[code, default: 0]
     }
+
+    /// Adds the purchased quantity to the inventory and removes the item from the purchased list.
+    func moveToCollection(_ code: String) {
+        guard let qty = purchasedList[code] else { return }
+        inventory[code, default: 0] += qty
+        purchasedList.removeValue(forKey: code)
+    }
+
+    /// Moves all purchased items to the inventory collection.
+    func moveAllToCollection() {
+        for (code, qty) in purchasedList {
+            inventory[code, default: 0] += qty
+        }
+        purchasedList.removeAll()
+    }
+
+    func removeFromPurchased(_ code: String) {
+        purchasedList.removeValue(forKey: code)
+    }
+
+    // MARK: - Persistence
 
     private func save<T: Encodable>(_ key: String, value: T) {
         if let data = try? JSONEncoder().encode(value) {
